@@ -1,0 +1,1184 @@
+-- Block Teleport GUI Script with Part Controller
+-- yes i vibecoded 
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local mouse = player:GetMouse()
+
+-- Variables
+local tpEnabled = false
+local frozenParts = {}
+local activeForces = {}
+local updateConnection = nil
+local currentShape = "Block"
+local autoRotateEnabled = false
+local autoRotateConnection = nil
+
+-- Part Controller Variables
+local moveToolEnabled = false
+local selectedPart = nil
+local movingPart = false
+local selectionBox = nil
+local handles = nil
+local arcHandles = nil -- For rotation
+local dragOffset = Vector3.new()
+local selectedConnectedParts = {} -- Store connected parts separately
+local moveMode = "move" -- "move" or "rotate"
+
+-- Dex Mode Variables
+local dexModeEnabled = false
+local selectedPlayer = nil
+local playerHighlight = nil
+
+-- Create GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "BlockTeleportGUI"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+-- Main Frame
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 300, 0, 455)
+mainFrame.Position = UDim2.new(0.5, -150, 0.5, -227)
+mainFrame.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+mainFrame.BorderSizePixel = 0
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 10)
+corner.Parent = mainFrame
+
+-- Close Button (moved to top right corner)
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.new(0, 30, 0, 30)
+closeButton.Position = UDim2.new(1, -35, 0, 5)
+closeButton.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+closeButton.Text = "X"
+closeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeButton.TextSize = 18
+closeButton.Font = Enum.Font.GothamBold
+closeButton.ZIndex = 10
+closeButton.Parent = mainFrame
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 8)
+closeCorner.Parent = closeButton
+
+-- Exit/Minimize Button (top right, next to close)
+local exitButton = Instance.new("TextButton")
+exitButton.Size = UDim2.new(0, 30, 0, 30)
+exitButton.Position = UDim2.new(1, -70, 0, 5)
+exitButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+exitButton.Text = "-"
+exitButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+exitButton.TextSize = 20
+exitButton.Font = Enum.Font.GothamBold
+exitButton.ZIndex = 10
+exitButton.Parent = mainFrame
+
+local exitCorner = Instance.new("UICorner")
+exitCorner.CornerRadius = UDim.new(0, 8)
+exitCorner.Parent = exitButton
+
+-- Title
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 40)
+title.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+title.Text = "Block Teleport Control"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.TextSize = 18
+title.Font = Enum.Font.GothamBold
+title.Parent = mainFrame
+
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 10)
+titleCorner.Parent = title
+
+-- Shape Selection Label
+local shapeLabel = Instance.new("TextLabel")
+shapeLabel.Size = UDim2.new(1, -20, 0, 25)
+shapeLabel.Position = UDim2.new(0, 10, 0, 50)
+shapeLabel.BackgroundTransparency = 1
+shapeLabel.Text = "Shape:"
+shapeLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+shapeLabel.TextSize = 14
+shapeLabel.Font = Enum.Font.GothamBold
+shapeLabel.TextXAlignment = Enum.TextXAlignment.Left
+shapeLabel.Parent = mainFrame
+
+-- Shape Buttons Container
+local shapeButtons = {}
+local shapes = {"Block", "Heart", "Scaffold"}
+
+for i, shapeName in ipairs(shapes) do
+    local shapeButton = Instance.new("TextButton")
+    shapeButton.Size = UDim2.new(0, 85, 0, 35)
+    shapeButton.Position = UDim2.new(0, 10 + (i-1) * 95, 0, 75)
+    shapeButton.BackgroundColor3 = shapeName == "Block" and Color3.fromRGB(70, 130, 180) or Color3.fromRGB(60, 60, 60)
+    shapeButton.Text = shapeName
+    shapeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    shapeButton.TextSize = 13
+    shapeButton.Font = Enum.Font.Gotham
+    shapeButton.Parent = mainFrame
+    
+    local shapeCorner = Instance.new("UICorner")
+    shapeCorner.CornerRadius = UDim.new(0, 6)
+    shapeCorner.Parent = shapeButton
+    
+    shapeButtons[shapeName] = shapeButton
+    
+    shapeButton.MouseButton1Click:Connect(function()
+        currentShape = shapeName
+        
+        for name, btn in pairs(shapeButtons) do
+            if name == shapeName then
+                btn.BackgroundColor3 = Color3.fromRGB(70, 130, 180)
+            else
+                btn.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+            end
+        end
+        
+        if tpEnabled then
+            applyBlockTeleport()
+        end
+    end)
+end
+
+-- Toggle Button
+local toggleButton = Instance.new("TextButton")
+toggleButton.Size = UDim2.new(0, 200, 0, 45)
+toggleButton.Position = UDim2.new(0.5, -100, 0, 120)
+toggleButton.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+toggleButton.Text = "Enable TP Mode"
+toggleButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleButton.TextSize = 16
+toggleButton.Font = Enum.Font.GothamBold
+toggleButton.Parent = mainFrame
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(0, 8)
+toggleCorner.Parent = toggleButton
+
+-- Auto Rotate Checkbox
+local autoRotateFrame = Instance.new("Frame")
+autoRotateFrame.Size = UDim2.new(0, 200, 0, 30)
+autoRotateFrame.Position = UDim2.new(0.5, -100, 0, 172)
+autoRotateFrame.BackgroundTransparency = 1
+autoRotateFrame.Parent = mainFrame
+
+local autoRotateCheckbox = Instance.new("TextButton")
+autoRotateCheckbox.Size = UDim2.new(0, 25, 0, 25)
+autoRotateCheckbox.Position = UDim2.new(0, 0, 0, 2)
+autoRotateCheckbox.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+autoRotateCheckbox.Text = ""
+autoRotateCheckbox.Parent = autoRotateFrame
+
+local checkboxCorner = Instance.new("UICorner")
+checkboxCorner.CornerRadius = UDim.new(0, 4)
+checkboxCorner.Parent = autoRotateCheckbox
+
+local checkmark = Instance.new("TextLabel")
+checkmark.Size = UDim2.new(1, 0, 1, 0)
+checkmark.BackgroundTransparency = 1
+checkmark.Text = "✓"
+checkmark.TextColor3 = Color3.fromRGB(0, 255, 0)
+checkmark.TextSize = 20
+checkmark.Font = Enum.Font.GothamBold
+checkmark.Visible = false
+checkmark.Parent = autoRotateCheckbox
+
+local autoRotateLabel = Instance.new("TextLabel")
+autoRotateLabel.Size = UDim2.new(1, -35, 1, 0)
+autoRotateLabel.Position = UDim2.new(0, 35, 0, 0)
+autoRotateLabel.BackgroundTransparency = 1
+autoRotateLabel.Text = "Auto Rotate"
+autoRotateLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+autoRotateLabel.TextSize = 13
+autoRotateLabel.Font = Enum.Font.Gotham
+autoRotateLabel.TextXAlignment = Enum.TextXAlignment.Left
+autoRotateLabel.Parent = autoRotateFrame
+
+-- Move Tool Button
+local moveToolButton = Instance.new("TextButton")
+moveToolButton.Size = UDim2.new(0, 90, 0, 45)
+moveToolButton.Position = UDim2.new(0, 10, 0, 210)
+moveToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+moveToolButton.Text = "Move Tool"
+moveToolButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+moveToolButton.TextSize = 14
+moveToolButton.Font = Enum.Font.GothamBold
+moveToolButton.Parent = mainFrame
+
+local moveToolCorner = Instance.new("UICorner")
+moveToolCorner.CornerRadius = UDim.new(0, 8)
+moveToolCorner.Parent = moveToolButton
+
+-- Rotate Tool Button
+local rotateToolButton = Instance.new("TextButton")
+rotateToolButton.Size = UDim2.new(0, 90, 0, 45)
+rotateToolButton.Position = UDim2.new(0, 105, 0, 210)
+rotateToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+rotateToolButton.Text = "Rotate Tool"
+rotateToolButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+rotateToolButton.TextSize = 14
+rotateToolButton.Font = Enum.Font.GothamBold
+rotateToolButton.Parent = mainFrame
+
+local rotateToolCorner = Instance.new("UICorner")
+rotateToolCorner.CornerRadius = UDim.new(0, 8)
+rotateToolCorner.Parent = rotateToolButton
+
+-- Reset Rotation Button
+local resetRotButton = Instance.new("TextButton")
+resetRotButton.Size = UDim2.new(0, 90, 0, 45)
+resetRotButton.Position = UDim2.new(0, 200, 0, 210)
+resetRotButton.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
+resetRotButton.Text = "Reset Rot"
+resetRotButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetRotButton.TextSize = 14
+resetRotButton.Font = Enum.Font.GothamBold
+resetRotButton.Parent = mainFrame
+
+local resetRotCorner = Instance.new("UICorner")
+resetRotCorner.CornerRadius = UDim.new(0, 8)
+resetRotCorner.Parent = resetRotButton
+
+-- Dex Mode Button
+local dexModeButton = Instance.new("TextButton")
+dexModeButton.Size = UDim2.new(0, 200, 0, 45)
+dexModeButton.Position = UDim2.new(0.5, -100, 0, 265)
+dexModeButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+dexModeButton.Text = "Enable Dex Mode"
+dexModeButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+dexModeButton.TextSize = 16
+dexModeButton.Font = Enum.Font.GothamBold
+dexModeButton.Parent = mainFrame
+
+local dexModeCorner = Instance.new("UICorner")
+dexModeCorner.CornerRadius = UDim.new(0, 8)
+dexModeCorner.Parent = dexModeButton
+
+-- Dex Mode Status Label
+local dexStatusLabel = Instance.new("TextLabel")
+dexStatusLabel.Size = UDim2.new(1, -20, 0, 30)
+dexStatusLabel.Position = UDim2.new(0, 10, 0, 320)
+dexStatusLabel.BackgroundTransparency = 1
+dexStatusLabel.Text = "Currently: None (You)"
+dexStatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+dexStatusLabel.TextSize = 12
+dexStatusLabel.Font = Enum.Font.Gotham
+dexStatusLabel.Visible = false
+dexStatusLabel.Parent = mainFrame
+
+-- Status Label
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 30)
+statusLabel.Position = UDim2.new(0, 10, 0, 355)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: Disabled"
+statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+statusLabel.TextSize = 14
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.Parent = mainFrame
+
+-- Move Tool Status Label
+local moveStatusLabel = Instance.new("TextLabel")
+moveStatusLabel.Size = UDim2.new(1, -20, 0, 30)
+moveStatusLabel.Position = UDim2.new(0, 10, 0, 380)
+moveStatusLabel.BackgroundTransparency = 1
+moveStatusLabel.Text = "Move Tool: Click parts to move them"
+moveStatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+moveStatusLabel.TextSize = 12
+moveStatusLabel.Font = Enum.Font.Gotham
+moveStatusLabel.Visible = false
+moveStatusLabel.Parent = mainFrame
+
+-- Clear Button
+local clearButton = Instance.new("TextButton")
+clearButton.Size = UDim2.new(0, 200, 0, 35)
+clearButton.Position = UDim2.new(0.5, -100, 0, 410)
+clearButton.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+clearButton.Text = "Clear All Forces"
+clearButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+clearButton.TextSize = 14
+clearButton.Font = Enum.Font.Gotham
+clearButton.Parent = mainFrame
+
+local clearCorner = Instance.new("UICorner")
+clearCorner.CornerRadius = UDim.new(0, 8)
+clearCorner.Parent = clearButton
+
+-- Status Label
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 30)
+statusLabel.Position = UDim2.new(0, 10, 0, 320)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: Disabled"
+statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+statusLabel.TextSize = 14
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.Parent = mainFrame
+
+-- Move Tool Status Label
+local moveStatusLabel = Instance.new("TextLabel")
+moveStatusLabel.Size = UDim2.new(1, -20, 0, 30)
+moveStatusLabel.Position = UDim2.new(0, 10, 0, 345)
+moveStatusLabel.BackgroundTransparency = 1
+moveStatusLabel.Text = "Move Tool: Click parts to move them"
+moveStatusLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+moveStatusLabel.TextSize = 12
+moveStatusLabel.Font = Enum.Font.Gotham
+moveStatusLabel.Visible = false
+moveStatusLabel.Parent = mainFrame
+
+-- Clear Button
+local clearButton = Instance.new("TextButton")
+clearButton.Size = UDim2.new(0, 200, 0, 35)
+clearButton.Position = UDim2.new(0.5, -100, 0, 375)
+clearButton.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+clearButton.Text = "Clear All Forces"
+clearButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+clearButton.TextSize = 14
+clearButton.Font = Enum.Font.Gotham
+clearButton.Parent = mainFrame
+
+local clearCorner = Instance.new("UICorner")
+clearCorner.CornerRadius = UDim.new(0, 8)
+clearCorner.Parent = clearButton
+
+-- Draggable GUI functionality
+local dragging = false
+local dragInput, mousePos, framePos
+
+mainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        mousePos = input.Position
+        framePos = mainFrame.Position
+        
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+mainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - mousePos
+        mainFrame.Position = UDim2.new(
+            framePos.X.Scale,
+            framePos.X.Offset + delta.X,
+            framePos.Y.Scale,
+            framePos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+-- Helper Functions
+local function isBodyPart(part)
+    local bodyPartNames = {"Torso", "Head", "Right Arm", "Left Arm", "Right Leg", "Left Leg", "HumanoidRootPart"}
+    for _, name in ipairs(bodyPartNames) do
+        if part.Name == name then
+            return true
+        end
+    end
+    return false
+end
+
+local function getTargetPlayer()
+    -- Returns the selected player or the local player if none selected
+    return selectedPlayer or player
+end
+
+local function clearAllForces()
+    for _, part in ipairs(frozenParts) do
+        if part and part.Parent then
+            for _, child in ipairs(part:GetChildren()) do
+                if child:IsA("BodyPosition") or child:IsA("BodyGyro") then
+                    child:Destroy()
+                end
+            end
+        end
+    end
+    frozenParts = {}
+    activeForces = {}
+end
+
+local function collectUnanchoredParts()
+    local parts = {}
+    local targetPlayer = getTargetPlayer()
+    
+    for _, part in ipairs(workspace:GetDescendants()) do
+        if (part:IsA("BasePart") or part:IsA("UnionOperation")) then
+            if part.Anchored == false and not isBodyPart(part) then
+                -- Exclude parts from all player characters
+                local isPlayerPart = false
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr.Character and part:IsDescendantOf(plr.Character) then
+                        isPlayerPart = true
+                        break
+                    end
+                end
+                
+                if not isPlayerPart then
+                    table.insert(parts, part)
+                end
+            end
+        end
+    end
+    
+    return parts
+end
+
+-- Shape calculation functions
+local function calculateBlockPosition(index, totalParts, spacing)
+    -- Create a solid 3D cube/block formation
+    local partsPerSide = math.max(1, math.ceil(math.pow(totalParts, 1/3)))
+    local i = index - 1
+    
+    -- Calculate 3D grid position
+    local x = (i % partsPerSide)
+    local y = math.floor(i / (partsPerSide * partsPerSide))
+    local z = math.floor((i % (partsPerSide * partsPerSide)) / partsPerSide)
+    
+    -- Center the cube and apply spacing
+    local offset = Vector3.new(
+        (x - partsPerSide / 2) * spacing,
+        (y - partsPerSide / 2) * spacing,
+        (z - partsPerSide / 2) * spacing
+    )
+    
+    return offset
+end
+
+local function calculateHeartPosition(index, totalParts, spacing)
+    local i = index - 1
+    
+    local heartLayers = {
+        {-2, -1, 0, 1, 2},
+        {-3, -2, -1, 0, 1, 2, 3},
+        {-3, -2, -1, 0, 1, 2, 3},
+        {-2, -1, 0, 1, 2},
+        {-2, -1, 0, 1, 2},
+        {-1, 0, 1},
+        {-1, 0, 1},
+        {0},
+    }
+    
+    local posCount = 0
+    
+    for layerIndex, layer in ipairs(heartLayers) do
+        for _, xPos in ipairs(layer) do
+            for zPos = -3, 3 do
+                if math.abs(zPos) <= 3 - math.floor(layerIndex / 3) then
+                    if posCount == i then
+                        local y = (#heartLayers - layerIndex) * spacing * 0.8
+                        return Vector3.new(xPos * spacing, y, zPos * spacing * 0.8)
+                    end
+                    posCount = posCount + 1
+                end
+            end
+        end
+    end
+    
+    local extra = i - posCount
+    return Vector3.new(0, #heartLayers * spacing + extra * spacing * 0.5, 0)
+end
+
+local function calculateSlopePosition(index, totalParts, spacing)
+    local i = index - 1
+    local currentLevel = 0
+    local partsInLevel = 0
+    local levelSize = math.ceil(math.sqrt(totalParts))
+    
+    local count = 0
+    for level = 0, 100 do
+        local size = math.max(1, levelSize - level)
+        local partsThisLevel = size * size
+        if count + partsThisLevel > i then
+            currentLevel = level
+            partsInLevel = i - count
+            levelSize = size
+            break
+        end
+        count = count + partsThisLevel
+    end
+    
+    local row = math.floor(partsInLevel / levelSize)
+    local col = partsInLevel % levelSize
+    
+    local x = (col - levelSize / 2) * spacing
+    local y = currentLevel * spacing * 1.5
+    local z = (row - levelSize / 2) * spacing
+    
+    return Vector3.new(x, y, z)
+end
+
+local function getShapePosition(index, totalParts, spacing)
+    if currentShape == "Block" then
+        return calculateBlockPosition(index, totalParts, spacing)
+    elseif currentShape == "Heart" then
+        return calculateHeartPosition(index, totalParts, spacing)
+    elseif currentShape == "Scaffold" then
+        return calculateScaffoldPosition(index, totalParts, spacing)
+    else
+        return calculateBlockPosition(index, totalParts, spacing)
+    end
+end
+
+local function calculateScaffoldPosition(index, totalParts, spacing)
+    -- Scaffold mode - creates a platform beneath the player
+    local platformRadius = 10 -- Size of the platform
+    local platformLayers = 3 -- Thickness of platform (layers)
+    local i = index - 1
+    
+    -- Calculate which layer (depth)
+    local partsPerLayer = math.ceil(totalParts / platformLayers)
+    local layer = math.floor(i / partsPerLayer)
+    local posInLayer = i % partsPerLayer
+    
+    -- Create a circular/grid platform
+    local partsPerRow = math.ceil(math.sqrt(partsPerLayer))
+    local row = math.floor(posInLayer / partsPerRow)
+    local col = posInLayer % partsPerRow
+    
+    -- Position within the platform
+    local x = (col - partsPerRow / 2) * spacing
+    local z = (row - partsPerRow / 2) * spacing
+    local y = -3 - (layer * spacing) -- Below player, stacking downward
+    
+    -- Keep within radius to form circular platform
+    local distance = math.sqrt(x*x + z*z)
+    if distance > platformRadius then
+        local scale = platformRadius / distance
+        x = x * scale
+        z = z * scale
+    end
+    
+    return Vector3.new(x, y, z)
+end
+
+local function getShapePosition(index, totalParts, spacing)
+    if currentShape == "Block" then
+        return calculateBlockPosition(index, totalParts, spacing)
+    elseif currentShape == "Heart" then
+        return calculateHeartPosition(index, totalParts, spacing)
+    elseif currentShape == "Slope" then
+        return calculateSlopePosition(index, totalParts, spacing)
+    elseif currentShape == "Defend" then
+        return calculateDefendPosition(index, totalParts, spacing)
+    elseif currentShape == "Scaffold" then
+        return calculateScaffoldPosition(index, totalParts, spacing)
+    else
+        return calculateBlockPosition(index, totalParts, spacing)
+    end
+end
+
+function applyBlockTeleport()
+    if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then
+        statusLabel.Text = "Status: Character not found"
+        return
+    end
+    
+    local targetPos = player.Character.HumanoidRootPart.Position
+    local heightOffset = 7 -- Changed to 7 studs (slightly above head)
+    local spacing = 2 -- Changed to 2 studs
+    
+    local unanchoredParts = collectUnanchoredParts()
+    
+    if #unanchoredParts == 0 then
+        statusLabel.Text = "Status: No unanchored parts found"
+        return
+    end
+    
+    clearAllForces()
+    
+    for index, part in ipairs(unanchoredParts) do
+        for _, child in ipairs(part:GetChildren()) do
+            if child:IsA("BodyPosition") or child:IsA("BodyGyro") then
+                child:Destroy()
+            end
+        end
+        
+        local offset = getShapePosition(index, #unanchoredParts, spacing)
+        offset = offset + Vector3.new(0, heightOffset, 0)
+        
+        local bp = Instance.new("BodyPosition")
+        bp.Parent = part
+        bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bp.Position = targetPos + offset
+        bp.P = 50000 -- Increased from 10000 to 50000
+        bp.D = 2000 -- Increased from 500 to 2000
+        
+        local bg = Instance.new("BodyGyro")
+        bg.Parent = part
+        bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        bg.P = 50000 -- Increased from 10000 to 50000
+        bg.D = 2000 -- Increased from 500 to 2000
+        
+        table.insert(frozenParts, part)
+        table.insert(activeForces, {part = part, bp = bp, bg = bg, index = index})
+    end
+    
+    statusLabel.Text = "Status: Active - " .. currentShape .. " (" .. #unanchoredParts .. " parts)"
+end
+
+local function startUpdateLoop()
+    if updateConnection then
+        updateConnection:Disconnect()
+    end
+    
+    updateConnection = RunService.Heartbeat:Connect(function()
+        if not tpEnabled then return end
+        if #activeForces == 0 then return end
+        if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return end
+        
+        local targetPos = player.Character.HumanoidRootPart.Position
+        local heightOffset = 7 -- Changed to 7 studs (slightly above head)
+        local spacing = 2 -- Changed to 2 studs
+        
+        for _, data in ipairs(activeForces) do
+            if data.part and data.part.Parent and data.bp and data.bp.Parent then
+                local offset = getShapePosition(data.index, #activeForces, spacing)
+                offset = offset + Vector3.new(0, heightOffset, 0)
+                
+                data.bp.Position = targetPos + offset
+            end
+        end
+    end)
+end
+
+local function stopUpdateLoop()
+    if updateConnection then
+        updateConnection:Disconnect()
+        updateConnection = nil
+    end
+end
+
+-- Dex Mode Functions
+local function removePlayerHighlight()
+    if playerHighlight then
+        playerHighlight:Destroy()
+        playerHighlight = nil
+    end
+end
+
+local function highlightPlayer(targetPlayer)
+    removePlayerHighlight()
+    
+    if targetPlayer and targetPlayer.Character then
+        playerHighlight = Instance.new("Highlight")
+        playerHighlight.Adornee = targetPlayer.Character
+        playerHighlight.FillColor = Color3.fromRGB(170, 0, 255) -- Purple
+        playerHighlight.OutlineColor = Color3.fromRGB(255, 0, 255)
+        playerHighlight.FillTransparency = 0.5
+        playerHighlight.OutlineTransparency = 0
+        playerHighlight.Parent = targetPlayer.Character
+    end
+end
+
+local function selectPlayerForTP(targetPlayer)
+    selectedPlayer = targetPlayer
+    highlightPlayer(targetPlayer)
+    
+    if targetPlayer then
+        dexStatusLabel.Text = "Currently: " .. targetPlayer.Name
+    else
+        dexStatusLabel.Text = "Currently: None (You)"
+    end
+end
+
+-- Move Tool Functions
+local function getConnectedParts(part)
+    -- Get all parts connected to this part via welds, joints, or belonging to same model
+    local connectedParts = {part}
+    local checkedParts = {}
+    local partsToCheck = {part}
+    
+    while #partsToCheck > 0 do
+        local currentPart = table.remove(partsToCheck, 1)
+        if not checkedParts[currentPart] then
+            checkedParts[currentPart] = true
+            
+            -- Check for welds and joints
+            for _, child in ipairs(currentPart:GetChildren()) do
+                if child:IsA("Weld") or child:IsA("WeldConstraint") or child:IsA("Motor6D") or child:IsA("ManualWeld") then
+                    local connectedPart = nil
+                    if child.Part0 == currentPart then
+                        connectedPart = child.Part1
+                    elseif child.Part1 == currentPart then
+                        connectedPart = child.Part0
+                    end
+                    
+                    if connectedPart and not checkedParts[connectedPart] then
+                        table.insert(connectedParts, connectedPart)
+                        table.insert(partsToCheck, connectedPart)
+                    end
+                end
+            end
+            
+            -- Check for joints connected to this part
+            for _, joint in ipairs(currentPart:GetJoints()) do
+                local connectedPart = nil
+                if joint.Part0 == currentPart then
+                    connectedPart = joint.Part1
+                elseif joint.Part1 == currentPart then
+                    connectedPart = joint.Part0
+                end
+                
+                if connectedPart and not checkedParts[connectedPart] then
+                    table.insert(connectedParts, connectedPart)
+                    table.insert(partsToCheck, connectedPart)
+                end
+            end
+        end
+    end
+    
+    return connectedParts
+end
+
+local function createSelectionBox(part)
+    if selectionBox then
+        selectionBox:Destroy()
+    end
+    
+    -- Get all connected parts
+    local connectedParts = getConnectedParts(part)
+    selectedConnectedParts = connectedParts
+    
+    selectionBox = Instance.new("SelectionBox")
+    selectionBox.Adornee = part
+    selectionBox.Color3 = Color3.fromRGB(0, 170, 255)
+    selectionBox.LineThickness = 0.05
+    selectionBox.Parent = part
+    
+    -- Create appropriate handles based on mode
+    if handles then
+        handles:Destroy()
+        handles = nil
+    end
+    if arcHandles then
+        arcHandles:Destroy()
+        arcHandles = nil
+    end
+    
+    if moveMode == "move" then
+        -- Create Movement Handles
+        handles = Instance.new("Handles")
+        handles.Adornee = part
+        handles.Color3 = Color3.fromRGB(0, 170, 255)
+        handles.Style = Enum.HandlesStyle.Movement
+        handles.Faces = Faces.new(
+            Enum.NormalId.Top,
+            Enum.NormalId.Bottom,
+            Enum.NormalId.Left,
+            Enum.NormalId.Right,
+            Enum.NormalId.Front,
+            Enum.NormalId.Back
+        )
+        handles.Parent = player.PlayerGui
+    elseif moveMode == "rotate" then
+        -- Create Rotation Handles (ArcHandles)
+        arcHandles = Instance.new("ArcHandles")
+        arcHandles.Adornee = part
+        arcHandles.Color3 = Color3.fromRGB(255, 100, 100)
+        arcHandles.Axes = Axes.new(
+            Enum.Axis.X,
+            Enum.Axis.Y,
+            Enum.Axis.Z
+        )
+        arcHandles.Parent = player.PlayerGui
+    end
+    
+    -- Apply BodyPosition and BodyGyro to ALL connected parts
+    for _, connectedPart in ipairs(connectedParts) do
+        if connectedPart and connectedPart.Parent then
+            local bodyPosition = Instance.new("BodyPosition")
+            bodyPosition.Name = "MoveToolPosition"
+            bodyPosition.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+            bodyPosition.Position = connectedPart.Position
+            bodyPosition.P = 100000
+            bodyPosition.D = 5000
+            bodyPosition.Parent = connectedPart
+            
+            local bodyGyro = Instance.new("BodyGyro")
+            bodyGyro.Name = "MoveToolGyro"
+            bodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+            bodyGyro.CFrame = connectedPart.CFrame
+            bodyGyro.P = 100000
+            bodyGyro.D = 5000
+            bodyGyro.Parent = connectedPart
+        end
+    end
+    
+    -- Movement handle events
+    if handles then
+        handles.MouseDrag:Connect(function(face, distance)
+            if selectedPart and selectedPart.Parent and #selectedConnectedParts > 0 then
+                local moveVector = Vector3.new()
+                local adjustedDistance = distance * 0.5 -- Reduced from 2 to 0.5 for slower movement
+                
+                if face == Enum.NormalId.Top then
+                    moveVector = Vector3.new(0, adjustedDistance, 0)
+                elseif face == Enum.NormalId.Bottom then
+                    moveVector = Vector3.new(0, -adjustedDistance, 0)
+                elseif face == Enum.NormalId.Right then
+                    moveVector = Vector3.new(adjustedDistance, 0, 0)
+                elseif face == Enum.NormalId.Left then
+                    moveVector = Vector3.new(-adjustedDistance, 0, 0)
+                elseif face == Enum.NormalId.Front then
+                    moveVector = Vector3.new(0, 0, -adjustedDistance)
+                elseif face == Enum.NormalId.Back then
+                    moveVector = Vector3.new(0, 0, adjustedDistance)
+                end
+                
+                for _, connectedPart in ipairs(selectedConnectedParts) do
+                    if connectedPart and connectedPart.Parent then
+                        local bp = connectedPart:FindFirstChild("MoveToolPosition")
+                        if bp and bp:IsA("BodyPosition") then
+                            bp.Position = bp.Position + moveVector
+                        end
+                    end
+                end
+            end
+        end)
+    end
+    
+    -- Rotation handle events
+    if arcHandles then
+        arcHandles.MouseDrag:Connect(function(axis, relativeAngle)
+            if selectedPart and selectedPart.Parent and #selectedConnectedParts > 0 then
+                -- Calculate rotation based on axis
+                local rotationCFrame = CFrame.new()
+                
+                if axis == Enum.Axis.X then
+                    rotationCFrame = CFrame.Angles(relativeAngle, 0, 0)
+                elseif axis == Enum.Axis.Y then
+                    rotationCFrame = CFrame.Angles(0, relativeAngle, 0)
+                elseif axis == Enum.Axis.Z then
+                    rotationCFrame = CFrame.Angles(0, 0, relativeAngle)
+                end
+                
+                -- Apply rotation to all connected parts
+                local centerPart = selectedPart
+                local centerPos = centerPart.Position
+                
+                for _, connectedPart in ipairs(selectedConnectedParts) do
+                    if connectedPart and connectedPart.Parent then
+                        local bg = connectedPart:FindFirstChild("MoveToolGyro")
+                        if bg and bg:IsA("BodyGyro") then
+                            -- Rotate around the main part's position
+                            local offset = connectedPart.Position - centerPos
+                            local rotatedOffset = rotationCFrame:VectorToWorldSpace(offset)
+                            
+                            local bp = connectedPart:FindFirstChild("MoveToolPosition")
+                            if bp then
+                                bp.Position = centerPos + rotatedOffset
+                            end
+                            
+                            bg.CFrame = bg.CFrame * rotationCFrame
+                        end
+                    end
+                end
+            end
+        end)
+    end
+end
+
+local function removeSelectionBox()
+    if selectedPart and selectedPart.Parent then
+        for _, connectedPart in ipairs(selectedConnectedParts) do
+            if connectedPart and connectedPart.Parent then
+                local bp = connectedPart:FindFirstChild("MoveToolPosition")
+                if bp then bp:Destroy() end
+                
+                local bg = connectedPart:FindFirstChild("MoveToolGyro")
+                if bg then bg:Destroy() end
+            end
+        end
+    end
+    
+    selectedConnectedParts = {}
+    
+    if selectionBox then
+        selectionBox:Destroy()
+        selectionBox = nil
+    end
+    
+    if handles then
+        handles:Destroy()
+        handles = nil
+    end
+    
+    if arcHandles then
+        arcHandles:Destroy()
+        arcHandles = nil
+    end
+end
+
+local function selectPart(part)
+    if selectedPart == part then return end
+    
+    selectedPart = part
+    createSelectionBox(part)
+    moveStatusLabel.Text = "Selected: " .. part.Name .. " (Click & Drag to move)"
+end
+
+local function deselectPart()
+    selectedPart = nil
+    removeSelectionBox()
+    moveStatusLabel.Text = "Move Tool: Click parts to move them"
+end
+
+-- Move Tool Mouse Events
+local moveToolConnection
+moveToolConnection = mouse.Button1Down:Connect(function()
+    -- Dex Mode - Select player
+    if dexModeEnabled then
+        local target = mouse.Target
+        if target then
+            -- Try to find player from the clicked part
+            local character = target:FindFirstAncestorOfClass("Model")
+            if character then
+                local humanoid = character:FindFirstChildOfClass("Humanoid")
+                if humanoid then
+                    local targetPlayer = Players:GetPlayerFromCharacter(character)
+                    if targetPlayer then
+                        selectPlayerForTP(targetPlayer)
+                        return
+                    end
+                end
+            end
+        end
+        -- If clicked on ground/non-player, reset to self
+        selectPlayerForTP(nil)
+        return
+    end
+    
+    -- Move Tool - Select part
+    if moveToolEnabled then
+        local target = mouse.Target
+        
+        -- Only select unanchored parts
+        if target and (target:IsA("BasePart") or target:IsA("UnionOperation")) then
+            -- Check if it's not a character part
+            local isPlayerPart = false
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr.Character and target:IsDescendantOf(plr.Character) then
+                    isPlayerPart = true
+                    break
+                end
+            end
+            
+            if target.Anchored == false and not isPlayerPart and not isBodyPart(target) then
+                selectPart(target)
+            end
+        end
+    end
+end)
+
+-- Key Press for Delete
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if moveToolEnabled and selectedPart and input.KeyCode == Enum.KeyCode.Delete then
+        if selectedPart.Parent then
+            selectedPart:Destroy()
+        end
+        deselectPart()
+    end
+    
+    if moveToolEnabled and input.KeyCode == Enum.KeyCode.Escape then
+        deselectPart()
+    end
+end)
+
+-- Toggle TP Mode
+toggleButton.MouseButton1Click:Connect(function()
+    tpEnabled = not tpEnabled
+    
+    if tpEnabled then
+        toggleButton.Text = "Disable TP Mode"
+        toggleButton.BackgroundColor3 = Color3.fromRGB(50, 220, 50)
+        applyBlockTeleport()
+        startUpdateLoop()
+        
+        if autoRotateEnabled then
+            startAutoRotate()
+        end
+    else
+        toggleButton.Text = "Enable TP Mode"
+        toggleButton.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+        statusLabel.Text = "Status: Disabled"
+        stopUpdateLoop()
+        stopAutoRotate()
+    end
+end)
+
+-- Auto Rotate Checkbox
+autoRotateCheckbox.MouseButton1Click:Connect(function()
+    autoRotateEnabled = not autoRotateEnabled
+    checkmark.Visible = autoRotateEnabled
+    
+    if autoRotateEnabled then
+        autoRotateCheckbox.BackgroundColor3 = Color3.fromRGB(0, 150, 0)
+        if tpEnabled then
+            startAutoRotate()
+        end
+    else
+        autoRotateCheckbox.BackgroundColor3 = Color3.fromRGB(60, 60, 60)
+        stopAutoRotate()
+    end
+end)
+
+-- Toggle Move Tool
+moveToolButton.MouseButton1Click:Connect(function()
+    if not moveToolEnabled then
+        moveToolEnabled = true
+        moveMode = "move"
+        
+        -- Disable Dex Mode if enabled
+        if dexModeEnabled then
+            dexModeEnabled = false
+            dexModeButton.Text = "Enable Dex Mode"
+            dexModeButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+            dexStatusLabel.Visible = false
+            removePlayerHighlight()
+        end
+        
+        moveToolButton.BackgroundColor3 = Color3.fromRGB(50, 180, 220)
+        rotateToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+        moveStatusLabel.Visible = true
+        moveStatusLabel.Text = "Move Tool: Click parts to move them"
+        
+        -- Update handles if part is selected
+        if selectedPart then
+            createSelectionBox(selectedPart)
+        end
+    else
+        moveToolEnabled = false
+        moveToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+        moveStatusLabel.Visible = false
+        deselectPart()
+    end
+end)
+
+-- Toggle Rotate Tool
+rotateToolButton.MouseButton1Click:Connect(function()
+    if not moveToolEnabled then
+        moveToolEnabled = true
+        moveMode = "rotate"
+        
+        -- Disable Dex Mode if enabled
+        if dexModeEnabled then
+            dexModeEnabled = false
+            dexModeButton.Text = "Enable Dex Mode"
+            dexModeButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+            dexStatusLabel.Visible = false
+            removePlayerHighlight()
+        end
+        
+        rotateToolButton.BackgroundColor3 = Color3.fromRGB(220, 100, 50)
+        moveToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+        moveStatusLabel.Visible = true
+        moveStatusLabel.Text = "Rotate Tool: Drag circles to rotate"
+        
+        -- Update handles if part is selected
+        if selectedPart then
+            createSelectionBox(selectedPart)
+        end
+    else
+        moveToolEnabled = false
+        rotateToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+        moveStatusLabel.Visible = false
+        deselectPart()
+    end
+end)
+
+-- Reset Rotation Button
+resetRotButton.MouseButton1Click:Connect(function()
+    if selectedPart and selectedPart.Parent and #selectedConnectedParts > 0 then
+        for _, connectedPart in ipairs(selectedConnectedParts) do
+            if connectedPart and connectedPart.Parent then
+                local bg = connectedPart:FindFirstChild("MoveToolGyro")
+                if bg and bg:IsA("BodyGyro") then
+                    -- Reset to upright orientation
+                    bg.CFrame = CFrame.new(connectedPart.Position)
+                end
+            end
+        end
+        moveStatusLabel.Text = "Rotation reset!"
+    end
+end)
+
+-- Toggle Dex Mode
+dexModeButton.MouseButton1Click:Connect(function()
+    dexModeEnabled = not dexModeEnabled
+    
+    if dexModeEnabled then
+        -- Disable Move Tool if enabled
+        if moveToolEnabled then
+            moveToolEnabled = false
+            moveToolButton.Text = "Enable Move Tool"
+            moveToolButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+            moveStatusLabel.Visible = false
+            deselectPart()
+        end
+        
+        dexModeButton.Text = "Disable Dex Mode"
+        dexModeButton.BackgroundColor3 = Color3.fromRGB(170, 0, 255)
+        dexStatusLabel.Visible = true
+        dexStatusLabel.Text = "Currently: None (You)"
+    else
+        dexModeButton.Text = "Enable Dex Mode"
+        dexModeButton.BackgroundColor3 = Color3.fromRGB(100, 100, 100)
+        dexStatusLabel.Visible = false
+        removePlayerHighlight()
+        selectedPlayer = nil
+        dexStatusLabel.Text = "Currently: None (You)"
+        
+        -- Reapply TP if active to go back to self
+        if tpEnabled then
+            applyBlockTeleport()
+        end
+    end
+end)
+
+-- Clear Button
+clearButton.MouseButton1Click:Connect(function()
+    clearAllForces()
+    stopUpdateLoop()
+    tpEnabled = false
+    toggleButton.Text = "Enable TP Mode"
+    toggleButton.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+    statusLabel.Text = "Status: Cleared"
+end)
+
+-- Close Button
+closeButton.MouseButton1Click:Connect(function()
+    clearAllForces()
+    stopUpdateLoop()
+    stopAutoRotate()
+    deselectPart()
+    removePlayerHighlight()
+    screenGui:Destroy()
+    print("Block Teleport GUI closed and destroyed.")
+end)
+
+-- Exit/Minimize Button
+exitButton.MouseButton1Click:Connect(function()
+    mainFrame.Visible = not mainFrame.Visible
+end)
+
+print("Block Teleport GUI with Move Tool loaded successfully!")
